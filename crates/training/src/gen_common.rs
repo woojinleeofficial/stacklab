@@ -262,3 +262,84 @@ pub fn beam_search(
     }
     frontier
 }
+
+/// Appends `extra` pieces to `prefix` so the whole queue stays a valid 7-bag sequence.
+/// None when the prefix itself cannot come from a 7-bag.
+pub fn bag_extend(
+    prefix: &[stacklab_engine::Piece],
+    extra: usize,
+    rng: &mut stacklab_engine::rng::Rng,
+) -> Option<Vec<stacklab_engine::Piece>> {
+    use stacklab_engine::piece::{bag_consistent, ALL_PIECES};
+    // for a phase (size of the first bag), the chunks of the prefix and whether they repeat
+    let chunks = |first: usize| -> Option<(Vec<stacklab_engine::Piece>, usize)> {
+        let (mut i, mut cap) = (0, first);
+        let mut last = (Vec::new(), first);
+        while i < prefix.len() {
+            let end = (i + cap).min(prefix.len());
+            let c = prefix[i..end].to_vec();
+            if (0..c.len()).any(|a| c[a + 1..].contains(&c[a])) {
+                return None;
+            }
+            last = (c, cap);
+            i = end;
+            cap = 7;
+        }
+        Some(last)
+    };
+    let phases: Vec<(Vec<stacklab_engine::Piece>, usize)> = (1..=7).filter_map(chunks).collect();
+    if phases.is_empty() {
+        return None;
+    }
+    let (last, cap) = phases[rng.below(phases.len() as u64) as usize].clone();
+    let mut out = prefix.to_vec();
+    // the open bag still holds `cap - last.len()` pieces; after that, full bags
+    let mut cur: Vec<_> = if last.len() >= cap {
+        Vec::new()
+    } else {
+        let mut rest: Vec<_> = ALL_PIECES
+            .iter()
+            .copied()
+            .filter(|p| !last.contains(p))
+            .collect();
+        // a first bag smaller than 7 started mid-bag: only `cap - len` pieces remain in it
+        while rest.len() > cap - last.len() {
+            let i = rng.below(rest.len() as u64) as usize;
+            rest.swap_remove(i);
+        }
+        rest
+    };
+    while out.len() < prefix.len() + extra {
+        if cur.is_empty() {
+            cur = ALL_PIECES.to_vec();
+        }
+        let i = rng.below(cur.len() as u64) as usize;
+        out.push(cur.swap_remove(i));
+    }
+    debug_assert!(bag_consistent(&out));
+    Some(out)
+}
+
+#[cfg(test)]
+mod bag_extend_tests {
+    use super::*;
+    use stacklab_engine::piece::{bag_consistent, parse_queue};
+
+    #[test]
+    fn extensions_stay_in_bag() {
+        let mut rng = stacklab_engine::rng::Rng::new(5);
+        for q in ["T", "TO", "OO", "TOIJLSZ", "TOIJLSZT", "SZ", "ILJ"] {
+            let pre = parse_queue(q);
+            for _ in 0..50 {
+                match bag_extend(&pre, 9, &mut rng) {
+                    Some(v) => {
+                        assert!(bag_consistent(&v), "{q} -> {v:?}");
+                        assert_eq!(&v[..pre.len()], &pre[..]);
+                        assert_eq!(v.len(), pre.len() + 9);
+                    }
+                    None => assert!(!bag_consistent(&pre), "{q}"),
+                }
+            }
+        }
+    }
+}

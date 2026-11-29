@@ -59,7 +59,7 @@ pub fn generate(
     // below ~1450 use 2-line PCs, otherwise 4-line (in progress or from empty)
     let use_two = target_d < 1450.0 || (target_d < 1550.0 && rng.chance_pm(300));
     let (board, queue, hold, steps, lines, nth, tag) = if use_two {
-        let n = pieces_for(target_d, 2).clamp(2, 5);
+        let n = pieces_for(target_d, 2).clamp(3, 5); // 1–2 piece PCs are not practice
         two_line(rs, rules, n, &mut rng, seed)?
     } else {
         let n = pieces_for(target_d, 4).clamp(3, 10);

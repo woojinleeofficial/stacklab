@@ -171,3 +171,40 @@ mod tests {
         }
     }
 }
+
+/// Whether `queue` can be dealt by a 7-bag randomizer: for some bag phase, no piece repeats
+/// inside a bag (the first bag may be partial).
+pub fn bag_consistent(queue: &[Piece]) -> bool {
+    (1..=7usize).any(|first| {
+        let mut i = 0;
+        let mut len = first;
+        while i < queue.len() {
+            let end = (i + len).min(queue.len());
+            let mut seen = 0u8;
+            for p in &queue[i..end] {
+                let bit = 1u8 << p.index();
+                if seen & bit != 0 {
+                    return false;
+                }
+                seen |= bit;
+            }
+            i = end;
+            len = 7;
+        }
+        true
+    })
+}
+
+#[cfg(test)]
+mod bag_tests {
+    use super::*;
+
+    #[test]
+    fn bag_consistency() {
+        assert!(bag_consistent(&parse_queue("TOIJLSZTOIJLSZ")));
+        assert!(bag_consistent(&parse_queue("OIO"))); // end of a bag, start of the next
+        assert!(!bag_consistent(&parse_queue("TOOOZJ")));
+        assert!(!bag_consistent(&parse_queue("TIOTIO")));
+        assert!(bag_consistent(&parse_queue("")));
+    }
+}

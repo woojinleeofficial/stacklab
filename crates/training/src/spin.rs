@@ -4,7 +4,7 @@
 use crate::gen_common::{assemble, initial, GameSim};
 use crate::problem::{Goal, Module, Problem};
 use stacklab_engine::board::{Board, PieceState, FULL_ROW, WIDTH};
-use stacklab_engine::rng::{Bag7, Rng};
+use stacklab_engine::rng::Rng;
 use stacklab_engine::{lock, placements, MoveRules, Piece, Rot, Ruleset, Spin};
 use std::sync::Arc;
 
@@ -253,10 +253,8 @@ pub fn generate(
         queue.extend(preps.iter().copied());
         queue.push(piece);
     }
-    let mut bag = Bag7::new(seed ^ 0x5eed, &rs.queue.bag_base_order);
-    for _ in 0..3 {
-        queue.push(bag.next_piece());
-    }
+    // the rest of the visible queue continues the same 7-bag (no impossible repeats)
+    let queue = crate::gen_common::bag_extend(&queue, 3, &mut rng)?;
     let hold = hold && prep > 0;
     let goal = Goal::Spin {
         piece: if kind.tag == "allspin" {
