@@ -437,6 +437,118 @@ impl StackApp {
         }
     }
 
+    fn explain_text(&self, p: &Problem) -> String {
+        self.s.get(match &p.goal {
+            Goal::Finesse { .. } => "explain_finesse",
+            Goal::Stacking { .. } => "explain_stacking",
+            Goal::Spin { .. } => "explain_spin",
+            Goal::PerfectClear { .. } => "explain_pc",
+            Goal::Attack { .. } => "explain_attack",
+            Goal::Downstack { .. } => "explain_downstack",
+            Goal::Placement { .. } => "explain_placement",
+            Goal::OpenerBuild { .. } => "explain_opener",
+        })
+    }
+
+    fn clear_name(&self, c: &stacklab_training::session::ClearEntry) -> String {
+        let spin = match c.spin {
+            Spin::Full => format!("{}-Spin ", c.piece.to_char()),
+            Spin::Mini => format!("{}-Spin Mini ", c.piece.to_char()),
+            Spin::None => String::new(),
+        };
+        let mut t = format!("{spin}{}", self.s.get(&format!("clear_{}", c.lines.min(4))));
+        if c.pc {
+            t += &self.s.get("clear_pc");
+        }
+        t
+    }
+
+    /// Live progress lines for the problem panel (user feedback: show what the engine counts).
+    fn progress_lines(&self, play: &Playing) -> Vec<String> {
+        let s = &play.session;
+        let g = s.game();
+        let k = s.pieces_locked().to_string();
+        let pieces = |n: u32| {
+            self.s
+                .fmt("progress_pieces", &[("k", k.clone()), ("n", n.to_string())])
+        };
+        match &s.problem.goal {
+            Goal::Finesse { .. } | Goal::Placement { .. } => vec![pieces(1)],
+            Goal::Stacking { pieces: n, .. } => vec![
+                pieces(*n),
+                self.s.fmt(
+                    "progress_holes",
+                    &[
+                        (
+                            "h",
+                            stacklab_training::session::count_holes(g.board()).to_string(),
+                        ),
+                        ("t", g.board().height().to_string()),
+                    ],
+                ),
+            ],
+            Goal::Spin { within_pieces, .. } => vec![pieces(*within_pieces)],
+            Goal::PerfectClear { within_pieces } => vec![
+                pieces(*within_pieces),
+                self.s.fmt(
+                    "progress_cells",
+                    &[("c", g.board().cell_count().to_string())],
+                ),
+            ],
+            Goal::Attack {
+                min_attack,
+                within_pieces,
+            } => vec![
+                self.s.fmt(
+                    "progress_attack",
+                    &[
+                        ("a", g.stats().attack.to_string()),
+                        ("m", min_attack.to_string()),
+                    ],
+                ),
+                pieces(*within_pieces),
+            ],
+            Goal::Downstack {
+                pieces: n,
+                min_lines,
+            } => vec![
+                self.s.fmt(
+                    "progress_lines",
+                    &[
+                        ("l", g.stats().lines.to_string()),
+                        ("m", min_lines.to_string()),
+                    ],
+                ),
+                pieces(*n),
+            ],
+            Goal::OpenerBuild { pieces: n, .. } => vec![pieces(*n)],
+        }
+    }
+
+    fn clear_log_ui(&self, ui: &mut egui::Ui, play: &Playing) {
+        let log = play.session.clear_log();
+        let shows = matches!(
+            play.session.problem.goal,
+            Goal::Attack { .. }
+                | Goal::Spin { .. }
+                | Goal::PerfectClear { .. }
+                | Goal::Downstack { .. }
+        );
+        if !shows {
+            return;
+        }
+        ui.label(RichText::new(self.s.get("clear_log_title")).strong());
+        if log.is_empty() {
+            ui.label(RichText::new(self.s.get("no_clears")).weak());
+        }
+        for c in log.iter().rev().take(6).rev() {
+            ui.label(self.s.fmt(
+                "clear_entry",
+                &[("name", self.clear_name(c)), ("a", c.attack.to_string())],
+            ));
+        }
+    }
+
     fn term_tip(&self, p: &Problem) -> Option<String> {
         Some(match &p.goal {
             Goal::Finesse { .. } => self.s.get("term_finesse"),
@@ -1609,44 +1721,58 @@ impl StackApp {
         let remaining = play.session.remaining_frames();
         let mut back = false;
         let mut next = false;
-        egui::Panel::left("info").exact_size(260.0).show(ui, |ui| {
-            ui.label(RichText::new(self.progress_text()).strong());
-            if self.paused {
-                ui.colored_label(Color32::YELLOW, self.s.get("paused"));
-            }
-            ui.label(format!(
-                "{} · D {:.0}",
-                self.module_name(p.module),
-                p.difficulty
-            ));
-            ui.add_space(6.0);
-            ui.label(RichText::new(self.s.get("goal")).strong());
-            let g = ui.label(self.goal_text(&p));
-            if let Some(tip) = self.term_tip(&p) {
-                g.on_hover_text(tip);
-            }
-            ui.add_space(6.0);
-            ui.label(
-                self.s
-                    .fmt("time_left", &[("s", (remaining / 60).to_string())]),
-            );
-            ui.add_space(12.0);
-            ui.label(self.s.get("hold"));
-            let (resp, painter) = ui.allocate_painter(Vec2::new(120.0, 70.0), egui::Sense::hover());
-            if let Some(h) = hold_piece {
-                mini_piece(&painter, resp.rect.center(), 16.0, h, false);
-            }
-            ui.add_space(12.0);
-            if ui.button(self.s.get("hint")).clicked() {
-                play.hint = play.session.hint();
-            }
-            if ui.button(self.s.get("restart")).clicked() {
-                play.session.restart();
-                play.finished = false;
-            }
-            if ui.button(self.s.get("back_to_dashboard")).clicked() {
-                back = true;
-            }
+        egui::Panel::left("info").exact_size(300.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.label(RichText::new(self.progress_text()).strong());
+                if self.paused {
+                    ui.colored_label(Color32::YELLOW, self.s.get("paused"));
+                }
+                ui.label(format!(
+                    "{} · D {:.0}",
+                    self.module_name(p.module),
+                    p.difficulty
+                ));
+                ui.add_space(6.0);
+                ui.label(RichText::new(self.s.get("goal")).strong());
+                ui.label(RichText::new(self.goal_text(&p)).size(16.0));
+                egui::CollapsingHeader::new(self.s.get("how_to"))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(self.explain_text(&p)).size(12.0));
+                        if let Some(tip) = self.term_tip(&p) {
+                            ui.label(RichText::new(tip).size(12.0).weak());
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.label(RichText::new(self.s.get("progress_title")).strong());
+                for l in self.progress_lines(&play) {
+                    ui.label(l);
+                }
+                self.clear_log_ui(ui, &play);
+                ui.add_space(6.0);
+                ui.label(
+                    self.s
+                        .fmt("time_left", &[("s", (remaining / 60).to_string())]),
+                );
+                ui.add_space(12.0);
+                ui.label(self.s.get("hold"));
+                let (resp, painter) =
+                    ui.allocate_painter(Vec2::new(120.0, 70.0), egui::Sense::hover());
+                if let Some(h) = hold_piece {
+                    mini_piece(&painter, resp.rect.center(), 16.0, h, false);
+                }
+                ui.add_space(12.0);
+                if ui.button(self.s.get("hint")).clicked() {
+                    play.hint = play.session.hint();
+                }
+                if ui.button(self.s.get("restart")).clicked() {
+                    play.session.restart();
+                    play.finished = false;
+                }
+                if ui.button(self.s.get("back_to_dashboard")).clicked() {
+                    back = true;
+                }
+            });
         });
         egui::Panel::right("next").exact_size(140.0).show(ui, |ui| {
             ui.label(self.s.get("next"));
@@ -1669,6 +1795,22 @@ impl StackApp {
                 ui.label(RichText::new(txt).size(22.0).color(color));
                 if let Some(reason) = &r.reason {
                     ui.label(self.reason_text(reason));
+                }
+                if !r.success {
+                    if let Goal::Spin { .. } = p.goal {
+                        let spins: Vec<String> = play
+                            .session
+                            .clear_log()
+                            .iter()
+                            .filter(|c| c.spin != Spin::None)
+                            .map(|c| self.clear_name(c))
+                            .collect();
+                        ui.label(if spins.is_empty() {
+                            self.s.get("fail_no_spin")
+                        } else {
+                            self.s.fmt("fail_spins_seen", &[("s", spins.join(", "))])
+                        });
+                    }
                 }
                 if let (Some(fs), Goal::Finesse { optimal_inputs, .. }) =
                     (r.finesse_success, &p.goal)
@@ -1802,6 +1944,15 @@ impl eframe::App for StackApp {
             match std::env::var("STACKLAB_AUTOSCREEN").as_deref() {
                 Ok("openers") => self.screen = Screen::Openers,
                 Ok("settings") => self.screen = Screen::Settings,
+                Ok(x) if x.starts_with("problem-") => {
+                    let m = Module::ALL
+                        .into_iter()
+                        .find(|m| x.ends_with(m.letter()))
+                        .unwrap_or(Module::A);
+                    if self.worker.0.send(Request::Anchor(m, 1)).is_ok() {
+                        self.screen = Screen::Loading;
+                    }
+                }
                 Ok("stats") => self.screen = Screen::Stats,
                 Ok("sprint") => self.screen = Screen::Sprint(Box::new(self.new_sprint())),
                 Ok("match") => self.start_match(MatchKind::Mini(1)),

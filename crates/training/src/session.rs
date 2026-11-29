@@ -60,6 +60,28 @@ pub struct AttemptSession {
     frames: u64,
 }
 
+/// A line clear as the engine credited it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClearEntry {
+    pub piece: stacklab_engine::Piece,
+    pub lines: u32,
+    pub spin: stacklab_engine::Spin,
+    pub pc: bool,
+    pub attack: u32,
+}
+
+impl Default for ClearEntry {
+    fn default() -> Self {
+        ClearEntry {
+            piece: stacklab_engine::Piece::T,
+            lines: 0,
+            spin: stacklab_engine::Spin::None,
+            pc: false,
+            attack: 0,
+        }
+    }
+}
+
 pub fn count_holes(b: &Board) -> u32 {
     let mut holes = 0;
     for x in 0..stacklab_engine::board::WIDTH {
@@ -105,6 +127,55 @@ impl AttemptSession {
     pub fn events(&self) -> &[Event] {
         &self.events
     }
+    /// One entry per locked piece that cleared lines: what the engine credited (UI progress
+    /// and failure explanations — e.g. "Single ×2 = attack 0").
+    pub fn clear_log(&self) -> Vec<ClearEntry> {
+        let mut out: Vec<ClearEntry> = Vec::new();
+        let mut cur: Option<ClearEntry> = None;
+        for e in &self.events {
+            match &e.kind {
+                EventKind::PieceLock { piece, .. } => {
+                    if let Some(c) = cur.take() {
+                        if c.lines > 0 {
+                            out.push(c);
+                        }
+                    }
+                    cur = Some(ClearEntry {
+                        piece: *piece,
+                        ..Default::default()
+                    });
+                }
+                EventKind::LineClear { lines } => {
+                    if let Some(c) = cur.as_mut() {
+                        c.lines = *lines;
+                    }
+                }
+                EventKind::Spin { spin, .. } => {
+                    if let Some(c) = cur.as_mut() {
+                        c.spin = *spin;
+                    }
+                }
+                EventKind::PerfectClear => {
+                    if let Some(c) = cur.as_mut() {
+                        c.pc = true;
+                    }
+                }
+                EventKind::AttackSent { lines } | EventKind::AttackCancelled { lines } => {
+                    if let Some(c) = cur.as_mut() {
+                        c.attack += *lines;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(c) = cur {
+            if c.lines > 0 {
+                out.push(c);
+            }
+        }
+        out
+    }
+
     pub fn pieces_locked(&self) -> usize {
         self.checkpoints.len() - 1
     }
