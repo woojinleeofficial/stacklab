@@ -6,6 +6,7 @@
 mod draw;
 mod matchplay;
 mod perf;
+mod review_ui;
 mod screens;
 mod strings;
 
@@ -103,6 +104,7 @@ enum Screen {
     Settings,
     Stats,
     Sprint(Box<screens::SprintPlay>),
+    Review(Box<review_ui::ReviewState>),
 }
 
 struct StackApp {
@@ -141,6 +143,8 @@ struct StackApp {
     perf: perf::Perf,
     /// Settings: "start training over" confirmation step.
     restart_confirm: bool,
+    /// A review drill is being played: where to return and which moment it is.
+    drill_back: Option<(Box<review_ui::ReviewState>, usize)>,
 }
 
 fn data_dir() -> std::path::PathBuf {
@@ -248,6 +252,7 @@ impl StackApp {
             restore_confirm: None,
             perf: perf::Perf::default(),
             restart_confirm: false,
+            drill_back: None,
             current_problem,
             open_round: None,
             s: Strings::korean(),
@@ -648,6 +653,11 @@ impl StackApp {
     }
 
     fn progress_text(&self) -> String {
+        if let Some((_, i)) = &self.drill_back {
+            return self
+                .s
+                .fmt("review_drill_progress", &[("n", (i + 1).to_string())]);
+        }
         if let Some(t) = &self.indep {
             return self.s.fmt(
                 "indep_progress",
@@ -1677,6 +1687,7 @@ impl StackApp {
             ],
         );
         let mut done = false;
+        let mut review = false;
         if let Some(won) = m.finished {
             egui::Panel::bottom("round_result").show(ui, |ui| {
                 ui.label(
@@ -1689,6 +1700,10 @@ impl StackApp {
                 );
                 ui.horizontal(|ui| {
                     if ui.button(self.s.get("continue_btn")).clicked() {
+                        done = true;
+                    }
+                    if ui.button(self.s.get("review_this_round")).clicked() {
+                        review = true;
                         done = true;
                     }
                     if !won && ui.button(self.s.get("too_strong")).clicked() {
@@ -1709,6 +1724,11 @@ impl StackApp {
         });
         if done {
             self.finish_round(&m);
+            if review {
+                let title = self.s.fmt("review_title_round", &[("b", m.bot_id.clone())]);
+                self.open_review(m.log.clone(), title);
+                return std::mem::replace(&mut self.screen, Screen::Dashboard);
+            }
             return Screen::Dashboard;
         }
         Screen::Match(m)
@@ -1924,6 +1944,15 @@ impl StackApp {
                 },
             );
         });
+        if back || next {
+            if let Some((mut rv, i)) = self.drill_back.take() {
+                // review drills are never recorded; a success ticks the moment off
+                if play.session.result().success && !rv.cleared.contains(&i) {
+                    rv.cleared.push(i);
+                }
+                return Screen::Review(rv);
+            }
+        }
         if back {
             self.indep = None; // leaving abandons an independent test (never counted)
             return Screen::Dashboard;
@@ -1985,6 +2014,45 @@ impl eframe::App for StackApp {
             match std::env::var("STACKLAB_AUTOSCREEN").as_deref() {
                 Ok("openers") => self.screen = Screen::Openers,
                 Ok("settings") => self.screen = Screen::Settings,
+                Ok("review-demo") => {
+                    let (_, _, _, rep) = stacklab_bot::league::play_round_observed(
+                        &stacklab_bot::BotConfig::preset("B1"),
+                        &stacklab_bot::BotConfig::preset("L2"),
+                        &self.rs,
+                        42,
+                    );
+                    self.open_review(rep, "demo".into());
+                }
+                Ok("review-drill-demo") => {
+                    let (_, _, _, rep) = stacklab_bot::league::play_round_observed(
+                        &stacklab_bot::BotConfig::preset("B1"),
+                        &stacklab_bot::BotConfig::preset("L2"),
+                        &self.rs,
+                        42,
+                    );
+                    self.open_review(rep, "demo".into());
+                    if let Screen::Review(mut rv) =
+                        std::mem::replace(&mut self.screen, Screen::Dashboard)
+                    {
+                        rv.selected = 0;
+                        if let Some(p) = rv.review.moments.first().and_then(|m| {
+                            stacklab_bot::review::drill(m, &rv.replay.ruleset_version)
+                        }) {
+                            if let Ok(session) = AttemptSession::new(&p, self.settings.handling) {
+                                self.drill_back = Some((rv, 0));
+                                self.screen = Screen::Play(Box::new(Playing {
+                                    session,
+                                    first: None,
+                                    hint: None,
+                                    answer: Vec::new(),
+                                    sim_time: 0.0,
+                                    pending: Vec::new(),
+                                    finished: false,
+                                }));
+                            }
+                        }
+                    }
+                }
                 Ok(x) if x.starts_with("problem-") => {
                     let m = Module::ALL
                         .into_iter()
@@ -2047,6 +2115,7 @@ impl eframe::App for StackApp {
                 }
             }
             Screen::Sprint(sp) => self.sprint_screen(ui, sp),
+            Screen::Review(rv) => self.review_screen(ui, rv),
             Screen::Openers => {
                 let mut back = false;
                 egui::CentralPanel::default().show(ui, |ui| back = self.openers_screen(ui));

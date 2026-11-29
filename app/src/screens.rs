@@ -5,7 +5,7 @@ use crate::draw::{field, mini_piece, FieldView};
 use crate::{data_dir, Request, Screen, StackApp};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use stacklab_engine::game::{InputEvent, Mode};
-use stacklab_engine::replay::Recorder;
+use stacklab_engine::replay::{Recorder, VersusReplay};
 use stacklab_training::independent::{compare, due, IndependentResult, IndependentTest};
 use stacklab_training::problem::Problem;
 use stacklab_training::session::AttemptResult;
@@ -622,6 +622,7 @@ impl StackApp {
             ui.label(RichText::new(self.s.get("no_records")).weak());
             return;
         }
+        let mut open: Option<(VersusReplay, String)> = None;
         egui::Grid::new("matches").striped(true).show(ui, |ui| {
             for m in &ms {
                 ui.label(&m.created_at);
@@ -637,9 +638,38 @@ impl StackApp {
                     None => self.s.get("status_in_progress"),
                 });
                 ui.label(m.rating_delta.map_or(String::new(), |d| format!("{d:+.0}")));
+                ui.horizontal(|ui| {
+                    let rounds = self
+                        .store
+                        .as_ref()
+                        .and_then(|st| st.rounds(&m.id).ok())
+                        .unwrap_or_default();
+                    for (i, r) in rounds.iter().enumerate() {
+                        let Some(rep) = r
+                            .replay
+                            .as_deref()
+                            .and_then(|j| VersusReplay::from_json(j).ok())
+                        else {
+                            continue;
+                        };
+                        let label = self
+                            .s
+                            .fmt("review_round_btn", &[("n", (i + 1).to_string())]);
+                        if ui.small_button(label).clicked() {
+                            open = Some((
+                                rep,
+                                self.s
+                                    .fmt("review_title_round", &[("b", m.bot_preset_id.clone())]),
+                            ));
+                        }
+                    }
+                });
                 ui.end_row();
             }
         });
+        if let Some((rep, title)) = open {
+            self.open_review(rep, title);
+        }
     }
 
     fn stats_sprint(&mut self, ui: &mut egui::Ui) {
