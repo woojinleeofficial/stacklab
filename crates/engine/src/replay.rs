@@ -47,7 +47,7 @@ impl std::fmt::Display for ReplayError {
 impl std::error::Error for ReplayError {}
 
 /// Feeds inputs frame by frame. Inputs must be sorted by time.
-pub(crate) fn frame_slices(inputs: &[InputEvent], spf: u64, frames: u64) -> Vec<(usize, usize)> {
+pub fn frame_slices(inputs: &[InputEvent], spf: u64, frames: u64) -> Vec<(usize, usize)> {
     let mut out = Vec::with_capacity(frames as usize);
     let mut i = 0;
     for f in 0..frames {

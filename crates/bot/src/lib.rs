@@ -7,6 +7,7 @@
 
 pub mod league;
 pub mod player;
+pub mod review;
 
 use serde::Deserialize;
 use stacklab_engine::attack::{on_lock, ChainState, ClearInfo};
