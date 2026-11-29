@@ -6,24 +6,34 @@ reference = "L4"
 monotone = true
 
 [[bot]]
+id = "B1"
+rating = -119.4
+rd = 31.1
+
+[[bot]]
+id = "B2"
+rating = 130.7
+rd = 24.3
+
+[[bot]]
 id = "L0"
-rating = 497.0
-rd = 32.5
+rating = 490.5
+rd = 26.1
 
 [[bot]]
 id = "L1"
-rating = 770.5
-rd = 21.6
+rating = 803.3
+rd = 22.6
 
 [[bot]]
 id = "L2"
-rating = 974.2
-rd = 23.7
+rating = 1021.7
+rd = 23.5
 
 [[bot]]
 id = "L3"
-rating = 1361.8
-rd = 22.3
+rating = 1381.5
+rd = 21.6
 
 [[bot]]
 id = "L4"
@@ -32,15 +42,15 @@ rd = 30.0
 
 [[bot]]
 id = "L5"
-rating = 1703.8
-rd = 21.2
+rating = 1671.8
+rd = 20.0
 
 [[bot]]
 id = "L6"
-rating = 1953.9
-rd = 20.8
+rating = 1880.4
+rd = 20.7
 
 [[bot]]
 id = "L7"
-rating = 2134.5
-rd = 27.9
+rating = 2098.8
+rd = 29.5

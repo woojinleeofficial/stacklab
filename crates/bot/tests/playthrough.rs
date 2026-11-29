@@ -84,7 +84,7 @@ fn bot_completes_a_full_set_and_the_recommendation_flow() {
                     }
                     ProblemRequest::Slot { module, seed } => {
                         let mut r = Rng::new(seed);
-                        svc.next_for(&st.profile, module, &mut r)
+                        svc.next_for(&st.profile_for(module), module, &mut r)
                             .expect("problem served")
                             .0
                     }

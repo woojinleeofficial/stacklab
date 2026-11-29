@@ -204,7 +204,8 @@ mod bag_tests {
         assert!(bag_consistent(&parse_queue("TOIJLSZTOIJLSZ")));
         assert!(bag_consistent(&parse_queue("OIO"))); // end of a bag, start of the next
         assert!(!bag_consistent(&parse_queue("TOOOZJ")));
-        assert!(!bag_consistent(&parse_queue("TIOTIO")));
+        assert!(bag_consistent(&parse_queue("TIOTIO"))); // [TIO][TIO]
+        assert!(!bag_consistent(&parse_queue("TIOTIT")));
         assert!(bag_consistent(&parse_queue("")));
     }
 }

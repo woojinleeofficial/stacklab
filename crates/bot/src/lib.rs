@@ -29,9 +29,17 @@ pub struct BotConfig {
     pub beam: usize,
     /// Per-mille chance to pick a random move from the top 5 instead of the best.
     pub mistake_pm: u32,
+    /// A mistake picks uniformly among this many best moves (5 unless a preset says more:
+    /// beginner presets make clumsier mistakes).
+    #[serde(default = "five")]
+    pub mistake_pool: usize,
     pub attack: i32,
     pub downstack: i32,
     pub safety: i32,
+}
+
+fn five() -> usize {
+    5
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -237,7 +245,10 @@ impl Bot {
             first[..beam].sort_by_key(|c| std::cmp::Reverse(c.0));
         }
         if !first.is_empty() && self.rng.chance_pm(self.cfg.mistake_pm) {
-            let k = self.rng.below(first.len().min(5) as u64) as usize;
+            let k = self
+                .rng
+                .below(first.len().min(self.cfg.mistake_pool.max(1)) as u64)
+                as usize;
             first.swap(0, k);
         }
         first.into_iter().map(|c| c.1).collect()

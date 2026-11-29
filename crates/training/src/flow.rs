@@ -14,6 +14,7 @@ use crate::set::{
 };
 use serde::{Deserialize, Serialize};
 use stacklab_engine::rng::Rng;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrainingState {
@@ -25,7 +26,54 @@ pub struct TrainingState {
     pub set: SetState,
     /// Deterministic seed stream (persisted so a resumed session continues it).
     pub seed_state: u64,
+    /// Per-problem difficulty correction inside a rating period (beginner fix, D-068):
+    /// a failure lowers the next problem of that module at once, a success raises it a bit.
+    #[serde(default)]
+    pub offsets: BTreeMap<Module, f64>,
+    #[serde(default)]
+    pub fail_streak: u32,
+    /// Opponent selection correction from mini results and "too strong" (D-069). Never
+    /// touches the match rating itself (spec 10.3: only completed evaluations rate).
+    #[serde(default)]
+    pub opp_offset: f64,
+    #[serde(default)]
+    pub start_level: Option<StartLevel>,
 }
+
+/// First-run self assessment (UI-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StartLevel {
+    /// Almost never played.
+    First,
+    /// Played casually.
+    Some,
+    /// Plays regularly (average start, full diagnosis).
+    Experienced,
+}
+
+impl StartLevel {
+    /// (skill rating, skill RD, match rating) to start from.
+    pub fn start(self, policy: &Policy) -> (f64, f64, f64) {
+        match self {
+            StartLevel::First => (900.0, 250.0, 150.0),
+            StartLevel::Some => (1150.0, 250.0, 500.0),
+            StartLevel::Experienced => (
+                policy.rating.initial_rating,
+                policy.rating.initial_rd,
+                policy.rating.initial_rating,
+            ),
+        }
+    }
+}
+
+pub const OFFSET_FAIL: f64 = -120.0;
+pub const OFFSET_STREAK: f64 = -80.0;
+pub const OFFSET_SUCCESS: f64 = 50.0;
+pub const OFFSET_RANGE: (f64, f64) = (-700.0, 300.0);
+pub const OPP_LOSS: f64 = -150.0;
+pub const OPP_WIN: f64 = 75.0;
+pub const OPP_TOO_STRONG: f64 = -200.0;
+pub const OPP_RANGE: (f64, f64) = (-900.0, 200.0);
 
 /// What the problem worker should produce next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +117,47 @@ impl TrainingState {
             cycles_done: 0,
             set: SetState::new_first(),
             seed_state: seed.max(1),
+            offsets: BTreeMap::new(),
+            fail_streak: 0,
+            opp_offset: 0.0,
+            start_level: None,
         }
+    }
+
+    /// UI-02 level choice, before the first problem. Beginners skip the D 1500 anchor
+    /// diagnosis: the per-problem correction finds their level within the first cycle.
+    pub fn set_start_level(&mut self, level: StartLevel, policy: &Policy) -> Result<(), SetError> {
+        if !self.diagnosis || !self.cycle.results.is_empty() {
+            return Err(SetError::WrongPhase(self.set.phase));
+        }
+        let (r, rd, mr) = level.start(policy);
+        for v in self.profile.skills.values_mut() {
+            v.rating = r;
+            v.rd = rd;
+        }
+        if self.matchp.anchors.is_empty() {
+            self.matchp.rating.rating = mr;
+            self.matchp.rating.rd = rd;
+        }
+        self.start_level = Some(level);
+        if level != StartLevel::Experienced {
+            self.skip_diagnosis(policy)?;
+        }
+        Ok(())
+    }
+
+    /// Profile used to pick the next problem of `m`: the rating plus the in-period offset.
+    pub fn profile_for(&self, m: Module) -> SkillProfile {
+        let mut p = self.profile.clone();
+        if let Some(r) = p.skills.get_mut(&m) {
+            r.rating += self.offsets.get(&m).copied().unwrap_or(0.0);
+        }
+        p
+    }
+
+    /// "상대가 너무 강해요": the next opponent is chosen lower.
+    pub fn too_strong(&mut self) {
+        self.opp_offset = (self.opp_offset + OPP_TOO_STRONG).clamp(OPP_RANGE.0, OPP_RANGE.1);
     }
 
     fn next_seed(&mut self) -> u64 {
@@ -121,6 +209,20 @@ impl TrainingState {
         }
         let share =
             (first.elapsed_frames as f64 / (p.time_limit_secs.max(1) as f64 * 60.0)).min(1.0);
+        if !self.diagnosis {
+            let o = self.offsets.entry(p.module).or_insert(0.0);
+            if first.success {
+                *o += OFFSET_SUCCESS;
+                self.fail_streak = 0;
+            } else {
+                *o += OFFSET_FAIL;
+                if self.fail_streak >= 1 {
+                    *o += OFFSET_STREAK;
+                }
+                self.fail_streak += 1;
+            }
+            *o = o.clamp(OFFSET_RANGE.0, OFFSET_RANGE.1);
+        }
         let bucket = if self.diagnosis {
             anchor_bucket(p.module)
         } else {
@@ -138,6 +240,10 @@ impl TrainingState {
             return None;
         }
         let report = self.cycle.close(&mut self.profile, policy);
+        // the rating period absorbed the evidence; keep half of the correction as a prior
+        for o in self.offsets.values_mut() {
+            *o *= 0.5;
+        }
         if self.diagnosis {
             let _ = self.set.diagnosis_done();
         } else {
@@ -156,6 +262,8 @@ impl TrainingState {
         league: &[(String, f64, f64)],
         policy: &Policy,
     ) -> Option<(String, f64, f64, f64, bool)> {
+        let mut mp = self.matchp.clone();
+        mp.rating.rating += self.opp_offset;
         let bots: Vec<(String, f64, f64)> = league
             .iter()
             .map(|(id, r, rd)| {
@@ -167,7 +275,7 @@ impl TrainingState {
             policy.matches.win_prob_band[0],
             policy.matches.win_prob_band[1],
         );
-        let (id, p, in_band) = select_opponent(&self.matchp, &bots, band)?;
+        let (id, p, in_band) = select_opponent(&mp, &bots, band)?;
         let (_, r, rd) = bots.iter().find(|b| b.0 == id)?.clone();
         Some((id, r, rd, p, in_band))
     }
@@ -191,10 +299,12 @@ impl TrainingState {
         match kind {
             RoundKind::Mini => {
                 self.set.mini_result(won)?;
+                self.opp_after(won);
                 Ok(None)
             }
             RoundKind::DeferredMini(i) => {
                 self.set.deferred_mini_result(i, won);
+                self.opp_after(won);
                 Ok(None)
             }
             RoundKind::Evaluation => {
@@ -226,6 +336,7 @@ impl TrainingState {
                     policy,
                     automatic_exists,
                 );
+                self.opp_offset *= 0.5; // the match rating now carries the evidence
                 Ok(Some(EvaluationOutcome {
                     wins,
                     losses,
@@ -236,6 +347,11 @@ impl TrainingState {
                 }))
             }
         }
+    }
+
+    fn opp_after(&mut self, won: bool) {
+        self.opp_offset = (self.opp_offset + if won { OPP_WIN } else { OPP_LOSS })
+            .clamp(OPP_RANGE.0, OPP_RANGE.1);
     }
 
     /// A technical error voided the round: replay it, never count it (spec 11).
@@ -290,5 +406,55 @@ mod tests {
             Some(ProblemRequest::Slot { .. })
         ));
         assert!(st.skip_diagnosis(&policy).is_err());
+    }
+
+    #[test]
+    fn beginner_start_and_per_problem_correction() {
+        let policy = Policy::bundled();
+        let mut st = TrainingState::new(&policy, 4);
+        st.set_start_level(StartLevel::First, &policy).unwrap();
+        assert!(!st.diagnosis, "beginners skip the D 1500 anchor diagnosis");
+        assert_eq!(st.profile.skill(Module::A).rating, 900.0);
+        assert!(st.matchp.rating.rating < 500.0);
+        // two failures in a row lower the next request of that module by 320
+        let svc = crate::service::ProblemService::new(
+            std::sync::Arc::new(stacklab_engine::Ruleset::tl_s2()),
+            policy.clone(),
+        );
+        let p = svc.generate(Module::A, 900.0, 5).unwrap();
+        let mut r = crate::session::AttemptSession::new(&p, p.witness.handling)
+            .unwrap()
+            .result();
+        r.success = false;
+        st.record_problem(&p, r.clone(), &policy);
+        st.record_problem(&p, r, &policy);
+        assert_eq!(st.offsets[&Module::A], 2.0 * OFFSET_FAIL + OFFSET_STREAK);
+        assert_eq!(
+            st.profile_for(Module::A).skill(Module::A).rating,
+            900.0 + 2.0 * OFFSET_FAIL + OFFSET_STREAK
+        );
+        assert_eq!(st.profile_for(Module::B).skill(Module::B).rating, 900.0);
+    }
+
+    #[test]
+    fn mini_losses_and_too_strong_pick_weaker_opponents() {
+        let policy = Policy::bundled();
+        let mut st = TrainingState::new(&policy, 4);
+        let league: Vec<(String, f64, f64)> =
+            [("B1", 200.0), ("L0", 497.0), ("L2", 974.0), ("L4", 1500.0)]
+                .iter()
+                .map(|(i, r)| (i.to_string(), *r, 30.0))
+                .collect();
+        let first = st.opponent(&league, &policy).unwrap().0;
+        assert_eq!(first, "L4");
+        for _ in 0..4 {
+            st.too_strong();
+        }
+        let next = st.opponent(&league, &policy).unwrap().0;
+        assert_ne!(next, "L4");
+        assert_eq!(
+            st.matchp.rating.rating, 1500.0,
+            "the match rating itself is untouched"
+        );
     }
 }

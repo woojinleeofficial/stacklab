@@ -6,6 +6,32 @@
 # attack / downstack / safety: evaluation weights
 reference = "L4"
 
+# Beginner presets (user feedback 2026-11-29: L0 was still too strong for a first-time player).
+# Very slow, long reactions, and mistakes drawn from a wide pool of moves.
+[[preset]]
+id = "B1"
+pps_milli = 250
+input_delay_frames = 45
+depth = 0
+beam = 1
+mistake_pm = 500
+mistake_pool = 25
+attack = 0
+downstack = 5
+safety = 5
+
+[[preset]]
+id = "B2"
+pps_milli = 350
+input_delay_frames = 38
+depth = 0
+beam = 1
+mistake_pm = 400
+mistake_pool = 12
+attack = 0
+downstack = 8
+safety = 8
+
 [[preset]]
 id = "L0"
 pps_milli = 500

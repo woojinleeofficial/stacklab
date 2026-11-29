@@ -259,6 +259,35 @@ impl StackApp {
             {
                 self.save_settings();
             }
+            ui.add_space(16.0);
+            ui.separator();
+            ui.label(RichText::new(self.s.get("restart_training")).strong());
+            ui.label(RichText::new(self.s.get("restart_training_note")).weak());
+            if !self.restart_confirm {
+                if ui.button(self.s.get("restart_training_btn")).clicked() {
+                    self.restart_confirm = true;
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    if ui.button(self.s.get("restart_training_confirm")).clicked() {
+                        // a fresh flow (level chosen again on the dashboard); records,
+                        // opener choice and settings stay
+                        let old = self.st.profile.clone();
+                        let seed = self.rng.below(1 << 40).max(2);
+                        self.st = stacklab_training::flow::TrainingState::new(&self.policy, seed);
+                        self.st.profile.loadout = old.loadout;
+                        self.st.profile.openers = old.openers;
+                        self.st.profile.branch_stats = old.branch_stats;
+                        self.current_problem = None;
+                        self.restart_confirm = false;
+                        self.persist();
+                        back = true;
+                    }
+                    if ui.button(self.s.get("cancel")).clicked() {
+                        self.restart_confirm = false;
+                    }
+                });
+            }
         });
         back
     }

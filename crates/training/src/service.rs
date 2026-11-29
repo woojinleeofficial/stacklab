@@ -201,7 +201,10 @@ impl ProblemService {
         rng: &mut stacklab_engine::rng::Rng,
     ) -> Option<(Problem, Source)> {
         self.loadout = profile.loadout.clone();
-        if m != Module::E && crate::adaptive::serve_anchor(&self.policy, rng) {
+        // anchors sit at D 1500: only informative (and fair) for players near that level
+        let near_anchor =
+            (profile.skill(m).rating - self.policy.difficulty.anchor_rating).abs() < 300.0;
+        if m != Module::E && near_anchor && crate::adaptive::serve_anchor(&self.policy, rng) {
             let k = rng.below(ANCHORS_PER_MODULE);
             if let Some(p) = self.anchor(m, k) {
                 if !self.is_recent(p.fingerprint) {

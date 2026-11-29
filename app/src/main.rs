@@ -139,6 +139,8 @@ struct StackApp {
     backup_msg: Option<String>,
     restore_confirm: Option<std::path::PathBuf>,
     perf: perf::Perf,
+    /// Settings: "start training over" confirmation step.
+    restart_confirm: bool,
 }
 
 fn data_dir() -> std::path::PathBuf {
@@ -245,6 +247,7 @@ impl StackApp {
             backup_msg: None,
             restore_confirm: None,
             perf: perf::Perf::default(),
+            restart_confirm: false,
             current_problem,
             open_round: None,
             s: Strings::korean(),
@@ -326,7 +329,7 @@ impl StackApp {
         let req = match self.st.next_request() {
             Some(ProblemRequest::Anchor { module, k }) => Request::Anchor(module, k),
             Some(ProblemRequest::Slot { module, seed }) => {
-                Request::Slot(module, Box::new(self.st.profile.clone()), seed)
+                Request::Slot(module, Box::new(self.st.profile_for(module)), seed)
             }
             None => return,
         };
@@ -673,11 +676,32 @@ impl StackApp {
 
     /// UI-02 first-run guide: ① keys ② openers ③ TL record (optional) ④ diagnosis / skip.
     fn first_run_guide(&mut self, ui: &mut egui::Ui) {
-        if !(self.st.diagnosis && self.st.cycle.results.is_empty()) {
+        let fresh =
+            self.st.set.number == 1 && self.st.cycles_done == 0 && self.st.cycle.results.is_empty();
+        if !fresh {
             return;
         }
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.label(RichText::new(self.s.get("setup_title")).strong());
+            if self.st.start_level.is_none() {
+                ui.label(self.s.get("setup_level"));
+                ui.horizontal(|ui| {
+                    use stacklab_training::flow::StartLevel;
+                    for (lv, key) in [
+                        (StartLevel::First, "level_first"),
+                        (StartLevel::Some, "level_some"),
+                        (StartLevel::Experienced, "level_experienced"),
+                    ] {
+                        if ui.button(self.s.get(key)).clicked()
+                            && self.st.set_start_level(lv, &self.policy).is_ok()
+                        {
+                            self.current_problem = None;
+                            self.persist();
+                        }
+                    }
+                });
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.label(self.s.get("setup_keys"));
                 if ui.button(self.s.get("settings")).clicked() {
@@ -697,8 +721,13 @@ impl StackApp {
             });
             ui.label(self.s.get("setup_tl"));
             ui.horizontal(|ui| {
-                ui.label(self.s.get("setup_diagnosis"));
-                if ui.button(self.s.get("skip_diagnosis")).clicked()
+                ui.label(if self.st.diagnosis {
+                    self.s.get("setup_diagnosis")
+                } else {
+                    self.s.get("setup_ready")
+                });
+                if self.st.diagnosis
+                    && ui.button(self.s.get("skip_diagnosis")).clicked()
                     && self.st.skip_diagnosis(&self.policy).is_ok()
                 {
                     self.current_problem = None;
@@ -720,7 +749,12 @@ impl StackApp {
         };
         let phase = self.st.set.phase;
         ui.horizontal(|ui| {
+            let level_needed = self.st.start_level.is_none()
+                && self.st.set.number == 1
+                && self.st.cycles_done == 0
+                && self.st.cycle.results.is_empty();
             if matches!(phase, Phase::Diagnosis | Phase::Training(_))
+                && !level_needed
                 && ui
                     .add(egui::Button::new(RichText::new(label).size(20.0)))
                     .clicked()
@@ -1653,9 +1687,16 @@ impl StackApp {
                     })
                     .size(22.0),
                 );
-                if ui.button(self.s.get("continue_btn")).clicked() {
-                    done = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui.button(self.s.get("continue_btn")).clicked() {
+                        done = true;
+                    }
+                    if !won && ui.button(self.s.get("too_strong")).clicked() {
+                        self.st.too_strong();
+                        self.last_report = Some(self.s.get("too_strong_done"));
+                        done = true;
+                    }
+                });
             });
         }
         let pending_tpl = self.s.get("pending_garbage");

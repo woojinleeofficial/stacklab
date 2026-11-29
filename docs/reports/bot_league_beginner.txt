@@ -1,0 +1,14 @@
+bot league: 200 rounds per adjacent pair, reference L4 = 1500, 548s
+preset  pps  depth beam mistake  rating   ±RD    vs lower (win%)  avg round  capped
+B1      0.2     0    1   50.0%     -119    31    -                     0s   0
+B2      0.3     0    1   40.0%      131    24    162/200 (81%)       117s   0
+L0      0.5     0    1   30.0%      491    26    178/200 (89%)       123s   0
+L1      0.8     0    1   15.0%      803    23    172/200 (86%)       147s   0
+L2      1.1     0    1    7.0%     1022    24    156/200 (78%)       150s   0
+L3      1.2     1    3    5.0%     1382    22    178/200 (89%)       201s   0
+L4      1.4     1    6    3.0%     1500    30    133/200 (66%)       283s   0
+L5      1.8     1   10    1.0%     1672    20    146/200 (73%)       275s   0
+L6      2.3     1   14    0.0%     1880    21    154/200 (77%)       259s   0
+L7      3.0     1   20    0.0%     2099    30    156/200 (78%)       247s   0
+monotone with preset strength: true
+wrote data/bots/calibration.toml
